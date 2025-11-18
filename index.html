@@ -1,0 +1,731 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8"/>
+<meta name="viewport" content="width=device-width,initial-scale=1"/>
+<title>RNG比對工具v29</title>
+<style>
+  body { font-family: system-ui, sans-serif; padding: 1rem; line-height: 1.5; }
+  h1 { font-size: 1.4rem; margin-bottom: 1rem; }
+  input[type=file] { margin-right: .6rem; }
+  .btn { padding: .45rem 1.1rem; background: #1976d2; color: #fff; border: none; border-radius: .3rem; cursor: pointer; }
+  .btn:hover { background: #125aa4; }
+  #q { margin-left: 1.4rem; padding: .3rem .55rem; width: 6rem; font-size: .85rem; }
+  #searchBtn { background: none; border: none; font-size: 1.05rem; cursor: pointer; transform: translateY(2px); }
+  #status, #redStatus { margin-left: .6rem; font-weight: bold; color: #1976d2; }
+  #totBar { margin-top: .6rem; font-weight: bold; color: #444; }
+  #tblWrap { max-height: 68vh; overflow: auto; border: 1px solid #ccc; margin-top: .4rem; }
+  table { width: 100%; border-collapse: collapse; font-size: .88rem; }
+  th, td { border: 1px solid #ccc; padding: .35rem .4rem; text-align: center; }
+  th { background: #f0f0f0; font-weight: 600; user-select: none; }
+  #tbl th { position: sticky; top: 0; z-index: 2; }
+  th.sortable { padding-right: 1.2em; position: relative; }
+  th.sortable::after { content: "▲"; position: absolute; right: .25em; top: 50%; transform: translateY(-45%); font-size: .55rem; opacity: .3; }
+  th.sortable.desc::after { content: "▼"; }
+  th.sortable.active::after { opacity: 1; }
+  td.num { cursor: pointer; color: #1976d2; font-weight: 600; }
+  td.noClick { background: #fafafa; cursor: default; }
+  #statWrap { margin-top: 1.2rem; }
+  #statWrap h3 { margin: .4rem 0 .3rem; font-size: 1rem; }
+  #summaryLine { font-weight: bold; margin-bottom: .35rem; color: #333; }
+  #statWrap table { font-size: .86rem; }
+  tfoot tr { font-weight: bold; background: #eee; font-size: .9rem; }
+  #dlgOv { position: fixed; inset: 0; background: rgba(0,0,0,.35); display: none; align-items: center; justify-content: center; }
+  #dlgBox { background: #fff; padding: 1rem; max-width: 600px; width: 92%; border-radius: .5rem; box-shadow: 0 4px 16px rgba(0,0,0,.3); }
+  #closeDlg { float: right; font-weight: bold; cursor: pointer; }
+  .red-number { color: #c00; }
+</style>
+<!-- 引入 SheetJS -->
+<script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
+</head>
+<body>
+<h1>RNG比對工具</h1>
+
+<!-- 可分析格式：可展開/隱藏 -->
+<div style="margin:0 0 .6rem 0;">
+  <button id="fmtToggleBtn" 
+          style="background:none;border:none;color:#007FFF;cursor:pointer;font-size:.9rem;padding:0;">
+    ▶ 分析格式，顯示說明
+  </button>
+
+  <div id="fmtPanel" style="display:none; margin-top:.3rem; color:#666; font-size:.85rem; line-height:1.45;">
+    1. ARA：日期+號碼r+&nbsp;&nbsp;&nbsp;大+&nbsp;&nbsp;小+ID&nbsp;&nbsp;*1|N<br>
+    2. TG：日期 ID 號碼r (...號碼) 大-小 或 ID 日期 號碼r (...號碼) 大-小<br>
+    3. KEYIN：號碼r 大-小
+  </div>
+</div>
+
+<input id="fileInput" type="file" accept=".txt,.ara" multiple>
+<input id="redInput" type="file" accept=".txt" style="display:none">
+<label for="redInput" class="btn">選擇紅字檔案</label>
+<button class="btn" id="uploadRedBtn">紅字分析</button>
+<span id="redStatus"></span>
+<button class="btn" id="runBtn">整理</button>
+<span id="status"></span>
+<button class="btn" id="downloadBtn">下載Excel</button>
+
+
+<input id="q" placeholder="搜尋號碼">
+<button id="searchBtn">🔍</button>
+<div id="totBar" style="display:none;"></div>
+
+<div id="tblWrap">
+  <table id="tbl" style="display:none">
+    <thead id="thead"></thead>
+    <tbody></tbody>
+  </table>
+</div>
+
+<div id="statWrap" style="display:none;">
+  <div id="summaryLine"></div>
+  <h3>檔案分析</h3>
+  <table id="statTbl">
+    <thead>
+      <tr>
+        <th>公司</th><th>File</th>
+        <th>行數</th><th>展開</th><th>去重</th>
+        <th>大</th><th>小</th><th>金額</th><th>金額%</th>
+        <th>R筆數</th><th>R金額</th><th>R%</th>
+      </tr>
+    </thead>
+    <tbody></tbody>
+    <tfoot></tfoot>
+  </table>
+</div>
+
+<div id="dlgOv">
+  <div id="dlgBox">
+    <span id="closeDlg">✕</span>
+    <h2 id="dlgTitle"></h2>
+    <table style="width:100%;border-collapse:collapse;font-size:.9rem">
+      <thead><tr><th>公司</th><th>File</th><th>r</th><th>大</th><th>小</th></tr></thead>
+      <tbody id="dlgBody"></tbody>
+      <tfoot><tr style="font-weight:bold;background:#eee"><td colspan="3">Total</td><td id="dlgB">0</td><td id="dlgS">0</td></tr></tfoot>
+    </table>
+  </div>
+</div>
+
+<script>
+
+/* === 全域資料 === */
+let rows = [];                 
+let redSet = new Set();        
+let summary = [];              
+let detailMap = new Map();     
+let fileStats = new Map();     
+
+const $ = id => document.getElementById(id);
+
+const fileInput = $('fileInput'),
+      runBtn    = $('runBtn'),
+      status    = $('status');
+
+const qBox      = $('q'),
+      searchBtn = $('searchBtn');
+
+const tbl   = $('tbl'),
+      thead = $('thead'),
+      tbody = tbl.querySelector('tbody');
+
+const totBar = $('totBar');
+
+const statWrap    = $('statWrap'),
+      statBody    = $('statTbl').querySelector('tbody'),
+      statFoot    = $('statTbl').querySelector('tfoot'),
+      summaryLine = $('summaryLine');
+
+const dlgOv    = $('dlgOv'),
+      dlgTitle = $('dlgTitle'),
+      dlgBody  = $('dlgBody'),
+      dlgB     = $('dlgB'),
+      dlgS     = $('dlgS');
+
+$('closeDlg').onclick = () => dlgOv.style.display = 'none';
+dlgOv.onclick = e => { if (e.target === dlgOv) dlgOv.style.display = 'none'; };
+
+const PRICE_BIG = 1.6, PRICE_SMALL = 0.7;
+
+/* === R 展開工具 === */
+function perm(s) {
+  const res = new Set(), a = s.split(''), used = Array(4).fill(false);
+  (function dfs(path) {
+    if (path.length === 4) { res.add(path.join('')); return; }
+    for (let i = 0; i < 4; i++) {
+      if (used[i]) continue;
+      if (i && a[i] === a[i-1] && !used[i-1]) continue; // 去重
+      used[i] = true;
+      path.push(a[i]);
+      dfs(path);
+      path.pop();
+      used[i] = false;
+    }
+  })([]);
+  return [...res];
+}
+
+/* === ARA 檔解析：支援 xxxx 以及 xxxxr === */
+function parseAra(l) {
+  // 抓 xxxx 或 xxxxr
+  const m = l.match(/^\s*\d+\+(\d{4}r?)\+\s*([^+]*)\+\s*([^+]*).*?\|([NR])/);
+  if (!m) return [];
+
+  const raw = m[1];                     // 例如 2667 或 2667r
+  const code = raw.replace('r','');     // 去掉 r 用來拆
+  const isR = raw.endsWith('r');        // 號碼本身有 r
+  const big = parseInt(m[2].trim() || "0");
+  const small = parseInt(m[3].trim() || "0");
+  const type = m[4];                    // |N or |R
+
+  // 判定是否需要拆 R
+  const needExpand = isR || type === 'R';
+
+  if (needExpand) {
+    return perm(code).map(n => ({
+      num: n,
+      big,
+      small,
+      isR: true,
+      origin: raw       // 保留 2667r
+    }));
+  }
+
+  // 不拆 R
+  return [{
+    num: code,
+    big,
+    small,
+    isR: false,
+    origin: ''
+  }];
+}
+
+/* === 舊格式解析 (ex: 1234r 1-2) === */
+function parseOld(parts) {
+  if (parts.length < 2) return [];
+  const raw = parts.at(-2), tag = parts.at(-1);
+  if (!/^\d{4}r?$/.test(raw) || !/-/.test(tag)) return [];
+  const isR = raw.endsWith('r');
+  const code = isR ? raw.slice(0,4) : raw;
+  const [b='', s=''] = tag.split('-');
+  const nums = isR ? perm(code) : [code];
+  return nums.map(n => ({
+    num: n,
+    big: +(b || 0),
+    small: +(s || 0),
+    isR,
+    origin: isR ? code+'r' : ''
+  }));
+}
+
+/* === web1T/web2T 解析 (支援 xxxx 與 xxxxr) === */
+function parseWeb1T(parts) {
+  if (parts.length < 4) return [];
+  const prefix1 = parts[0], prefix2 = parts[1];
+  let nums = [], results = [];
+  for (let i = 2; i < parts.length; i++) {
+    const tok = parts[i];
+    if (/^\d{4}r$/i.test(tok)) {
+      const code = tok.slice(0,4);
+      perm(code).forEach(n => nums.push({ num:n, origin: code+'r' }));
+    } else if (/^\d{4}$/.test(tok)) {
+      nums.push({ num: tok, origin: `${prefix1} ${prefix2}` });
+    } else if (/^(\d*-?\d*)$/.test(tok)) {
+      const [b='', s=''] = tok.split('-');
+      nums.forEach(item => {
+        results.push({
+          num: item.num,
+          big: +(b||0),
+          small: +(s||0),
+          isR: item.origin.endsWith('r'),
+          origin: item.origin
+        });
+      });
+      nums = [];
+    }
+  }
+  return results;
+}
+
+/* === 自動判斷一行屬於哪種格式 === */
+const parseLine = l => {
+  // 1. ARA 格式：日期+號碼+...
+  if (/^\s*\d+\+\d{4}/.test(l)) return parseAra(l);
+
+  const parts = l.trim().split(/\s+/);
+
+  // 2. TG / Web 格式
+  // 兩種排法：
+  //   A: <星期(數字)> <TGID(英數)> <四位數(可 r)>
+  //   B: <TGID(英數)> <星期(數字)> <四位數(可 r)>
+  const isTGType =
+    parts.length > 3 &&
+    (
+      (/^\d+$/.test(parts[0]) && /^\w+$/.test(parts[1]) && /^\d{4}r?$/i.test(parts[2])) || // 3 3K010088 0017 ...
+      (/^\w+$/.test(parts[0]) && /^\d+$/.test(parts[1]) && /^\d{4}r?$/i.test(parts[2]))    // 3K010088 3 0017 ...
+    );
+
+  if (isTGType) {
+    return parseWeb1T(parts);
+  }
+
+  // 3. 其他全部丟給舊格式解析 (xxxxr 1-2)
+  return parseOld(parts);
+};
+
+/* === 紅字上傳 === */
+$('uploadRedBtn').addEventListener('click', () => {
+  const files = $('redInput').files;
+  if (!files.length) return alert('請選擇紅字檔案');
+  const reader = new FileReader();
+  reader.onload = e => {
+    redSet.clear();
+    window.redRows = [];
+    const lines = e.target.result.split(/\r?\n/).map(s => s.trim()).filter(Boolean);
+    const errorLines = [];
+    for (let i = 0; i < lines.length; i += 3) {
+      const group = lines.slice(i, i + 3);
+      const m = group[0] && group[0].match(/\[(\d{4})\]/);
+      if (m && group.length >= 3) {
+        const num = m[1], big = Number(group[1] || 0), small = Number(group[2] || 0);
+        redSet.add(num);
+        window.redRows.push({ num, big, small });
+      } else if (group[0]) {
+        errorLines.push(group[0]);
+      }
+    }
+    $('redStatus').textContent = `${redSet.size} 個紅字（已去重）`;
+    if (errorLines.length) alert(files[0].name + ' 有格式錯誤：' + errorLines.join('、'));
+  };
+  reader.readAsText(files[0]);
+});
+
+/* === 主表格表頭 === */
+let sortKey = 'num', asc = true;
+
+function buildHeader() {
+  const perRow = 5;
+  const tr = document.createElement('tr');
+  for (let i = 0; i < perRow; i++) {
+    if (i === 0) {
+      tr.innerHTML +=
+        '<th id="thNum"   class="sortable">號碼</th>' +
+        '<th id="thR"     class="sortable">R</th>' +
+        '<th id="thBig"   class="sortable">大</th>' +
+        '<th id="thSmall" class="sortable">小</th>';
+    } else {
+      tr.innerHTML +=
+        '<th class="sortable">號碼</th>' +
+        '<th class="sortable">R</th>' +
+        '<th class="sortable">大</th>' +
+        '<th class="sortable">小</th>';
+    }
+  }
+  thead.innerHTML = '';
+  thead.appendChild(tr);
+
+  $('thNum').onclick   = () => setSort('num');
+  $('thR').onclick     = () => setSort('hasR');
+  $('thBig').onclick   = () => setSort('big');
+  $('thSmall').onclick = () => setSort('small');
+  updateIcons();
+}
+
+function setSort(k) {
+  asc = (sortKey === k) ? !asc : true;
+  sortKey = k;
+  updateIcons();
+  renderTables();
+}
+
+function updateIcons() {
+  ['thNum', 'thR', 'thBig', 'thSmall'].forEach(id => {
+    const th = $(id);
+    th.classList.remove('active', 'desc');
+    if (
+      (id === 'thNum'   && sortKey === 'num')   ||
+      (id === 'thR'     && sortKey === 'hasR')  ||
+      (id === 'thBig'   && sortKey === 'big')   ||
+      (id === 'thSmall' && sortKey === 'small')
+    ) {
+      th.classList.add('active');
+      if (!asc) th.classList.add('desc');
+    }
+  });
+}
+
+/* === 主表渲染 === */
+function renderTables() {
+  buildHeader();
+  tbody.innerHTML = '';
+
+  const data = [...summary].sort((a, b) => {
+    if (sortKey === 'hasR') {
+      const aFlag = (redSet.has(a.num) || a.hasR) ? 1 : 0;
+      const bFlag = (redSet.has(b.num) || b.hasR) ? 1 : 0;
+      return asc ? bFlag - aFlag : aFlag - bFlag;
+    }
+    if (sortKey === 'big' || sortKey === 'small') {
+      return asc ? a[sortKey] - b[sortKey] : b[sortKey] - a[sortKey];
+    }
+    if (sortKey === 'num') {
+      return asc ? a.num.localeCompare(b.num) : b.num.localeCompare(a.num);
+    }
+    return 0;
+  });
+
+  const totalBig   = data.reduce((t, r) => t + r.big, 0);
+  const totalSmall = data.reduce((t, r) => t + r.small, 0);
+  const totalCnt   = data.length;
+  totBar.textContent = `號碼: ${totalCnt}  |  大：${totalBig}  |  小：${totalSmall}`;
+  totBar.style.display = 'block';
+
+  const perRow = 5;
+  for (let i = 0; i < data.length; i += perRow) {
+    const tr = document.createElement('tr');
+    for (let j = 0; j < perRow; j++) {
+      const idx = i + j;
+      if (idx < data.length) {
+        const r = data[idx];
+        tr.insertAdjacentHTML('beforeend',
+          `<td class="num" onclick="show('${r.num}')">${
+             redSet.has(r.num) ? `<span class="red-number">${r.num}</span>` : r.num
+           }</td>
+           <td>${
+             redSet.has(r.num)
+               ? (r.hasR ? '<span class="red-number">紅r</span>' : '<span class="red-number">紅</span>')
+               : (r.hasR ? 'r' : '')
+           }</td>
+           <td>${r.big}</td>
+           <td>${r.small}</td>`
+        );
+      } else {
+        tr.insertAdjacentHTML('beforeend',
+          '<td class="noClick"></td><td class="noClick"></td><td class="noClick"></td><td class="noClick"></td>');
+      }
+    }
+    tbody.appendChild(tr);
+  }
+  tbl.style.display = 'table';
+
+  buildAnalysisTable();
+  statWrap.style.display = 'block';
+}
+
+/* === 計算單一檔案的 R 金額 === */
+function calcRAmt(fs) {
+  let total = 0;
+  rows.forEach(r => {
+    if (r.company === fs.company && r.file === fs.file && r.isR) {
+      total += (r.big || 0) * PRICE_BIG + (r.small || 0) * PRICE_SMALL;
+    }
+  });
+  return total;
+}
+
+/* === 分析表 === */
+function buildAnalysisTable() {
+  statBody.innerHTML = '';
+  statFoot.innerHTML = '';
+
+  const totalCnt    = summary.length;
+  const totalBig    = summary.reduce((s, r) => s + r.big, 0);
+  const totalSmall  = summary.reduce((s, r) => s + r.small, 0);
+  const totalAmount = totalBig * PRICE_BIG + totalSmall * PRICE_SMALL;
+
+  /* === 紅字統計 (用 redRows) === */
+  const redCnt   = (window.redRows?.length ?? 0);
+  const redBig   = (window.redRows?.reduce((s, r) => s + (r.big   || 0), 0) ?? 0);
+  const redSmall = (window.redRows?.reduce((s, r) => s + (r.small || 0), 0) ?? 0);
+  const redAmt   = redBig * PRICE_BIG + redSmall * PRICE_SMALL;
+
+  /* 檢查紅字與 R 展開號碼是否重複 */
+  const rNums = new Set(rows.filter(r => r.isR).map(r => r.num));
+  const overlap = (window.redRows ?? []).some(x => rNums.has(x.num));
+
+  /* 第一行：總計 + 紅字統計 */
+  let redLine =
+    `號碼: ${totalCnt} | 大：${totalBig} | 小：${totalSmall} | 總金額：${totalAmount.toFixed(1)}<br>` +
+    `紅字：${redCnt} 個 | 大：${redBig} | 小：${redSmall} | 總金額：${redAmt.toFixed(1)}，` +
+    (overlap ? '<span style="color:red">發現重複</span>' : '已確認紅字與R展開號碼無重複');
+
+  /* === 紅字% 與 其他% (依你修正的邏輯) === */
+  const companyTotals = {};
+  rows.forEach(r => {
+    const amt = r.big * PRICE_BIG + r.small * PRICE_SMALL;
+    if (!companyTotals[r.company]) companyTotals[r.company] = { total:0, red:0 };
+    companyTotals[r.company].total += amt;
+    if (window.redRows?.some(rr => rr.num === r.num)) {
+      companyTotals[r.company].red += amt;
+    }
+  });
+
+  /* 紅字%：分母 = 紅字全部的金額 */
+  let redParts = [];
+  if (redAmt > 0) {
+    Object.keys(companyTotals).sort().forEach(c => {
+      const pct = (companyTotals[c].red / redAmt * 100).toFixed(1);
+      if (companyTotals[c].red > 0) {
+        redParts.push(`${c} ${pct}%`);
+      }
+    });
+  }
+  const redPctLine = `紅字% = ${redParts.join('：')}`;
+
+  /* 其他%：分母 = 扣除紅字全部的金額 */
+  let otherParts = [];
+  const otherTotal = totalAmount - redAmt;
+  if (otherTotal > 0) {
+    Object.keys(companyTotals).sort().forEach(c => {
+      const otherAmt = companyTotals[c].total - companyTotals[c].red;
+      const pct = (otherAmt / otherTotal * 100).toFixed(1);
+      if (otherAmt > 0) {
+        otherParts.push(`${c} ${pct}%`);
+      }
+    });
+  }
+  const otherPctLine = `其他% = ${otherParts.join('：')}`;
+
+  /* 顯示到 summaryLine */
+  summaryLine.innerHTML = redLine + '<br>' + redPctLine + '<br>' + otherPctLine;
+
+  /* === 以下維持原本的公司檔案統計表 === */
+  const order = ['ARA','TG','KEYIN'];
+  const companyMap = new Map();
+  fileStats.forEach(fs => {
+    if (!companyMap.has(fs.company)) companyMap.set(fs.company, []);
+    companyMap.get(fs.company).push(fs);
+  });
+
+  let sumRaw=0,sumExp=0,sumUniq=0,sumBig=0,sumSmall=0,sumAmt=0,sumRawR=0,sumRAmt=0;
+
+  [...companyMap.keys()].sort().forEach(c=>{
+    const list=companyMap.get(c);
+    list.sort((a,b)=>order.indexOf(a.file)-order.indexOf(b.file));
+    const rowspan=list.length;
+    const compTotalAmt=list.reduce((sum,f)=>sum+(f.big*PRICE_BIG+f.small*PRICE_SMALL),0);
+
+    list.forEach((s,idx)=>{
+      const amt=s.big*PRICE_BIG+s.small*PRICE_SMALL;
+      const rAmt=calcRAmt(s);
+      const pct=amt>0?(rAmt/amt*100).toFixed(2):'0.00';
+      const amtPct=compTotalAmt>0?(amt/compTotalAmt*100).toFixed(1)+'%':'0%';
+      const tr=document.createElement('tr');
+      if(idx===0) tr.innerHTML=`<td rowspan="${rowspan}">${c}</td>`;
+      tr.innerHTML+=
+        `<td>${s.file}</td>
+         <td>${s.rawCnt}</td><td>${s.expCnt}</td><td>${s.uniqCnt}</td>
+         <td>${s.big}</td><td>${s.small}</td><td>${amt.toFixed(1)}</td>
+         <td>${amtPct}</td>
+         <td>${s.rawRCnt}</td><td>${rAmt.toFixed(1)}</td><td>${pct}%</td>`;
+      statBody.appendChild(tr);
+
+      sumRaw+=s.rawCnt;sumExp+=s.expCnt;sumUniq+=s.uniqCnt;
+      sumBig+=s.big;sumSmall+=s.small;sumAmt+=amt;sumRawR+=s.rawRCnt;sumRAmt+=rAmt;
+    });
+  });
+
+  /* 分母 = 只有實際含 R 的 ARA/TG/KEYIN 金額合計 */
+  const denomAmounts=[];
+  fileStats.forEach(fs=>{
+    if(fs.file==='ARA'||fs.file==='TG'||fs.file==='KEYIN'){
+      const hasR=rows.some(r=>r.company===fs.company && r.file===fs.file && r.isR);
+      if(hasR){
+        denomAmounts.push(fs.big*PRICE_BIG+fs.small*PRICE_SMALL);
+      }
+    }
+  });
+  const denom=denomAmounts.reduce((a,b)=>a+b,0);
+  const totalPct=denom>0?(sumRAmt/denom*100).toFixed(2):'0.00';
+
+  const tooltip=
+    "%Total = (所有公司 R 金額合計) / (所有實際含 R 的 ARA+TG+KEYIN 金額合計) × 100%\n"+
+    "本次實際公式：\n"+
+    `${sumRAmt.toFixed(1)} ÷ (${denomAmounts.map(n=>n.toFixed(1)).join(' + ')}) × 100%`;
+
+  statFoot.innerHTML=
+    `<tr>
+      <td colspan="2">Total</td>
+      <td>${sumRaw}</td>
+      <td>${sumExp}</td>
+      <td>${summary.length}</td>
+      <td>${sumBig}</td><td>${sumSmall}</td><td>${sumAmt.toFixed(1)}</td>
+      <td></td>
+      <td>${sumRawR}</td><td>${sumRAmt.toFixed(1)}</td>
+      <td><span style="color:#1976d2;font-weight:bold;">${totalPct}%</span>
+          <span title="${tooltip}" style="cursor:help;color:#1976d2;font-weight:bold;">?</span></td>
+    </tr>`;
+
+  /* 備註 */
+  const note = document.createElement('div');
+  note.style.marginTop = '6px';
+  note.style.fontSize = '.94rem';
+  note.style.color = '#888';
+  note.innerHTML =
+    '備註：<br>' +
+    '1. 去重Total = 全檔案合併去重後的唯一號碼數，不是各檔案「去重」欄的加總。<br>' +
+    '2. R% Total = (所有公司 R 金額合計) ÷ (所有公司「實際有 R」的 ARA+TG+KEYIN 金額合計) × 100% ';
+  statWrap.appendChild(note);
+}
+
+/* === 點擊號碼 → 顯示明細對話框 === */
+function show(num) {
+  const list = detailMap.get(num) || [];
+  dlgTitle.textContent = `號碼：${num}`;
+  dlgBody.innerHTML = '';
+  let sumB = 0, sumS = 0;
+  list.forEach(r => {
+    dlgBody.insertAdjacentHTML('beforeend',
+      `<tr>
+         <td>${r.company}</td>
+         <td>${r.file}</td>
+         <td>${r.isR ? 'r' : ''}</td>
+         <td>${r.big}</td>
+         <td>${r.small}</td>
+       </tr>`);
+    sumB += r.big;
+    sumS += r.small;
+  });
+  dlgB.textContent = sumB;
+  dlgS.textContent = sumS;
+  dlgOv.style.display = 'flex';
+}
+
+/* === 搜尋功能 === */
+searchBtn.onclick = () => {
+  const v = qBox.value.trim();
+  if (!v) return;
+  const cells = [...tbody.querySelectorAll("td.num")];
+  const target = cells.find(td => td.textContent.includes(v));
+  if (target) target.scrollIntoView({ behavior: 'smooth', block: 'center' });
+};
+
+/* === 整理流程：讀檔 → 解析 → 彙整 → 渲染 === */
+runBtn.onclick = () => {
+  const files = fileInput.files;
+  if (!files.length) return alert('請先選擇號碼檔案');
+
+  // 重置狀態
+  rows = [];
+  summary = [];
+  detailMap.clear();
+  fileStats.clear();
+  statBody.innerHTML = '';
+  statFoot.innerHTML = '';
+  thead.innerHTML = '';
+  tbody.innerHTML = '';
+  summaryLine.innerHTML = '';
+  totBar.style.display = 'none';
+  statWrap.style.display = 'none';
+
+  let pending = files.length;
+  status.textContent = '讀取中...';
+
+  [...files].forEach(file => {
+    const reader = new FileReader();
+    reader.onload = e => {
+      const lines = e.target.result.split(/\r?\n/).filter(Boolean);
+
+// 新版：公司 = 第一段；File = 除第一段外全部
+const rawName = file.name.replace(/\.[^/.]+$/, ''); // 去掉副檔名
+const parts = rawName.split('_');
+
+const company = parts[0] || 'Co';
+const fileType = parts.slice(1).join('_') || 'File';
+
+// rawCnt 改成行數 = 檔案的有效行數
+let rawCnt = lines.length, expCnt=0, uniqCnt=0, big=0, small=0, rawRCnt=0;
+const seen = new Set();
+
+lines.forEach(l => {
+  const recs = parseLine(l);
+  recs.forEach(r => {
+    if (r.isR) rawRCnt++;                    // 保留：算有幾筆 R
+    rows.push({ ...r, company, file: fileType });
+    expCnt++;                                // 展開後的號碼總數
+    if (!seen.has(r.num)) {
+      seen.add(r.num);
+      uniqCnt++;                             // 去重後的號碼數
+    }
+    big   += r.big;
+    small += r.small;
+  });
+});
+
+
+      fileStats.set(file.name, { company, file: fileType, rawCnt, expCnt, uniqCnt, big, small, rawRCnt });
+      if (--pending === 0) {
+        buildSummary();
+        renderTables();
+        status.textContent = `完成 (${rows.length} 筆號碼)`;
+      }
+    };
+    reader.readAsText(file);
+  });
+};
+
+/* === 建立 Summary (主表資料) === */
+function buildSummary() {
+  summary = [];
+  detailMap.clear();
+
+  rows.forEach(r => {
+    if (!detailMap.has(r.num)) detailMap.set(r.num, []);
+    detailMap.get(r.num).push(r);
+  });
+
+  detailMap.forEach((list, num) => {
+    let big = 0, small = 0, hasR = false, expandCount = list.length;
+    list.forEach(r => {
+      big   += r.big;
+      small += r.small;
+      if (r.isR) hasR = true;
+    });
+    summary.push({ num, big, small, hasR, expandCount });
+  });
+}
+
+/* === 匯出 Excel（號碼 | 大 | 小） === */
+function downloadExcel() {
+  if (!rows.length) {
+    alert("請先上傳並整理檔案");
+    return;
+  }
+
+const data = rows.map(r => ({
+  "number": r.num,
+  "big": r.big,
+  "small": r.small
+}));
+
+const headers = ["number","big","small"];
+const ws = XLSX.utils.json_to_sheet(data, { header: headers });
+
+  // 自動調整欄寬
+  const colWidths = headers.map((h, idx) => {
+    const maxLen = Math.max(
+      h.length,
+      ...data.map(row => (row[h] ? String(row[h]).length : 0))
+    );
+    return { wch: Math.min(Math.max(maxLen + 2, 8), 24) };
+  });
+  ws['!cols'] = colWidths;
+
+  const wb = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(wb, ws, "Data");
+  XLSX.writeFile(wb, "轉換結果.xlsx");
+}
+
+$('downloadBtn').addEventListener('click', downloadExcel);
+
+// 格式說明展開/收合
+const fmtBtn = document.getElementById("fmtToggleBtn");
+const fmtPanel = document.getElementById("fmtPanel");
+
+fmtBtn.onclick = () => {
+  const open = fmtPanel.style.display === "block";
+  fmtPanel.style.display = open ? "none" : "block";
+  fmtBtn.textContent = open ? "▶ 分析格式，顯示說明" : "▼ 隱藏說明";
+};
+</script>
+</body>
+</html>
