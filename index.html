@@ -45,7 +45,7 @@
 <div style="margin:0 0 .6rem 0;">
   <button id="fmtToggleBtn" 
           style="background:none;border:none;color:#007FFF;cursor:pointer;font-size:.9rem;padding:0;">
-    ▶ 分析格式，顯示說明
+    ▶ 可分析格式，顯示說明
   </button>
 
   <div id="fmtPanel" style="display:none; margin-top:.3rem; color:#666; font-size:.85rem; line-height:1.45;">
@@ -724,9 +724,10 @@ const fmtPanel = document.getElementById("fmtPanel");
 fmtBtn.onclick = () => {
   const open = fmtPanel.style.display === "block";
   fmtPanel.style.display = open ? "none" : "block";
-  fmtBtn.textContent = open ? "▶ 分析格式，顯示說明" : "▼ 隱藏說明";
+  fmtBtn.textContent = open ? "▶ 可分析格式，顯示說明" : "▼ 隱藏說明";
 };
 </script>
 </body>
 </html>
+
 
