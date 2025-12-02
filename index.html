@@ -578,7 +578,7 @@ function show(num) {
       `<tr>
          <td>${r.company}</td>
          <td>${r.file}</td>
-         <td>${r.isR ? 'r' : ''}</td>
+         <td>${r.isR ? r.origin : ''}</td>
          <td>${r.big}</td>
          <td>${r.small}</td>
        </tr>`);
@@ -729,5 +729,6 @@ fmtBtn.onclick = () => {
 </script>
 </body>
 </html>
+
 
 
